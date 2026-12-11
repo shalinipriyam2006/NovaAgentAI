@@ -1,0 +1,126 @@
+{
+  "name": "NovaAgent-SendEmail",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "nova-send-email",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [0, 0],
+      "id": "REDACTED_NODE_ID_1",
+      "name": "Webhook",
+      "webhookId": "REDACTED_WEBHOOK_ID_1",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REDACTED_CREDENTIAL_ID",
+          "name": "Header Auth account (Sanitized)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "REDACTED_COND_ID",
+              "leftValue": "={{ $json.body.confirmed === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [224, 0],
+      "id": "REDACTED_NODE_ID_2",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json.body.to }}",
+        "subject": "={{ $json.body.subject }}",
+        "emailType": "text",
+        "message": "={{ $json.body.message }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [448, -96],
+      "id": "REDACTED_NODE_ID_3",
+      "name": "Send a message",
+      "webhookId": "REDACTED_WEBHOOK_ID_2",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REDACTED_CREDENTIAL_ID",
+          "name": "Gmail OAuth2 account (Sanitized)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "REDACTED_ASSIGN_1",
+              "name": "sucess",
+              "value": false,
+              "type": "boolean"
+            },
+            {
+              "id": "REDACTED_ASSIGN_2",
+              "name": "message",
+              "value": "Email not sent. User confirmation is required.",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [448, 96],
+      "id": "REDACTED_NODE_ID_4",
+      "name": "Edit Fields"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [[{ "node": "If", "type": "main", "index": 0 }]]
+    },
+    "If": {
+      "main": [
+        [{ "node": "Send a message", "type": "main", "index": 0 }],
+        [{ "node": "Edit Fields", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "meta": {
+    "sanitized": true,
+    "note": "Sanitized archival copy of the original n8n SendEmail sub-workflow. Runtime dependencies removed."
+  }
+}
