@@ -80,3 +80,13 @@ Open `http://localhost:3001`.
    - `APP_URL=https://<your-vercel-domain>.vercel.app`
    - `GOOGLE_REDIRECT_URI=https://<your-vercel-domain>.vercel.app/api/auth/google/callback`
 4. Add `https://<your-vercel-domain>.vercel.app/api/auth/google/callback` to **Authorized redirect URIs** in Google Cloud Console.
+
+---
+## 🔄 Email Automation Workflow
+
+The initial n8n workflow demonstrates conditional
+email automation using Webhook, IF conditions,
+and Gmail integration.
+
+![Email Automation Workflow](email-workflow.webp.jpeg)
+
