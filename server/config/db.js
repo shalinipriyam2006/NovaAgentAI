@@ -26,9 +26,10 @@ export async function connectDB() {
     mongoose.set('strictQuery', true);
     cache.promise = mongoose
       .connect(mongodbUri, {
+        dbName: 'novaagentai',
         bufferCommands: false,
         maxPoolSize: 10,
-        serverSelectionTimeoutMS: 5000,
+        serverSelectionTimeoutMS: 6000,
         socketTimeoutMS: 20000,
       })
       .then((mongooseInstance) => {
@@ -50,11 +51,12 @@ export function getDbStatus() {
   const { mongodbUri } = getEnv();
   const cache = getCache();
   if (!mongodbUri) {
-    return { configured: false, connected: false, mode: 'ephemeral-memory' };
+    return { configured: false, connected: false, mode: 'unconfigured' };
   }
   return {
     configured: true,
     connected: mongoose.connection.readyState === 1,
+    database: mongoose.connection.name || 'novaagentai',
     mode: 'mongodb-atlas',
     lastError: cache.lastError || null,
   };

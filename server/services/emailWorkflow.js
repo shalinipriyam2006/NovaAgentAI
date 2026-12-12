@@ -48,7 +48,6 @@ export function prepareEmailProposal({
 
 export async function createDraftWorkflow({
   ownerId,
-  ownerType,
   userId,
   conversationId = null,
   to,
@@ -78,39 +77,36 @@ export async function createDraftWorkflow({
     throw new WorkflowError(checked.errors.join(' '), 400, 'INVALID_EMAIL_FIELDS');
   }
 
-  const mode = ownerType === 'live' ? 'live' : 'demo';
+  if (!userId) {
+    throw new WorkflowError(
+      'Google authentication is required to create a Gmail draft.',
+      401,
+      'AUTH_REQUIRED'
+    );
+  }
+
   const contentHash = computeEmailContentHash(checked.data);
 
   if (conversationId) {
     await storage.supersedePendingApprovals({ ownerId, conversationId });
   }
 
-  let gmailDraftId = null;
-  if (mode === 'live') {
-    if (!userId) {
-      throw new WorkflowError(
-        'Google authentication is required to create a live Gmail draft.',
-        401
-      );
-    }
-    const gmailResult = await gmailCreator({
-      userId,
-      to: checked.data.to,
-      cc: checked.data.cc,
-      bcc: checked.data.bcc,
-      subject: checked.data.subject,
-      message: checked.data.message,
-      threadId: checked.data.threadId,
-      inReplyTo: checked.data.inReplyTo,
-      references: checked.data.references,
-    });
-    gmailDraftId = gmailResult.gmailDraftId;
-  }
+  const gmailResult = await gmailCreator({
+    userId,
+    to: checked.data.to,
+    cc: checked.data.cc,
+    bcc: checked.data.bcc,
+    subject: checked.data.subject,
+    message: checked.data.message,
+    threadId: checked.data.threadId,
+    inReplyTo: checked.data.inReplyTo,
+    references: checked.data.references,
+  });
 
   const draft = await storage.createEmailDraft({
     ownerId,
     conversationId,
-    mode,
+    mode: 'live',
     to: checked.data.to,
     cc: checked.data.cc,
     bcc: checked.data.bcc,
@@ -123,7 +119,7 @@ export async function createDraftWorkflow({
     tone,
     isReply: Boolean(isReply || checked.data.threadId),
     contentHash,
-    gmailDraftId,
+    gmailDraftId: gmailResult.gmailDraftId,
     status: 'drafted',
   });
 
@@ -131,14 +127,11 @@ export async function createDraftWorkflow({
     ownerId,
     conversationId,
     draftId: draft.id,
-    mode,
+    mode: 'live',
     action: 'draft_created',
     recipient: checked.data.to,
     subject: checked.data.subject,
-    details:
-      mode === 'live'
-        ? `Created Gmail draft (${gmailDraftId})`
-        : 'Created simulated demo draft (no Gmail API call)',
+    details: `Created Gmail draft (${gmailResult.gmailDraftId})`,
   });
 
   return draft;
@@ -177,7 +170,11 @@ export async function requestEmailApprovalWorkflow({
     throw new WorkflowError(checked.errors.join(' '), 400, 'INVALID_EMAIL_FIELDS');
   }
 
-  const mode = ownerType === 'live' ? 'live' : 'demo';
+  if (!userId) {
+    throw new WorkflowError('Google authentication is required.', 401, 'AUTH_REQUIRED');
+  }
+
+  const mode = 'live';
   const contentHash = computeEmailContentHash(checked.data);
 
   let draft = draftId ? await storage.getDraftById(draftId, ownerId) : null;
@@ -422,9 +419,9 @@ export async function approveAndSendEmailWorkflow({
     );
   }
 
-  if (existing.mode === 'live' && ownerType !== 'live') {
+  if (ownerType !== 'live' || !userId) {
     throw new WorkflowError(
-      'Authentication required. Please sign in with Google to send a live email.',
+      'Authentication required. Please sign in with Google to send an email.',
       401,
       'AUTH_REQUIRED'
     );
@@ -441,52 +438,6 @@ export async function approveAndSendEmailWorkflow({
       409,
       'ALREADY_PROCESSED'
     );
-  }
-
-  if (claimed.mode === 'demo') {
-    const simulatedId = `demo-sim-${claimed.id.slice(-8)}`;
-    const finalized = await storage.finalizeApproval({
-      approvalId: claimed.id,
-      draftId: claimed.draftId,
-      ownerId,
-      status: 'approved_sent',
-      draftStatus: 'sent',
-      gmailMessageId: simulatedId,
-    });
-    await storage.updateMessagePreviewStatus({
-      ownerId,
-      approvalId: claimed.id,
-      status: 'approved_sent',
-    });
-    await storage.addExecutionLog({
-      ownerId,
-      conversationId: claimed.conversationId,
-      draftId: claimed.draftId,
-      approvalId: claimed.id,
-      mode: 'demo',
-      action: 'approved_and_sent',
-      recipient: claimed.to,
-      subject: claimed.subject,
-      gmailMessageId: simulatedId,
-      details: 'Demo Mode simulation completed. No real Gmail message was sent.',
-    });
-    if (claimed.conversationId) {
-      await storage.addMessage({
-        conversationId: claimed.conversationId,
-        ownerId,
-        role: 'assistant',
-        content: `Demo Mode Simulation: Approval verified for **${claimed.to}** ("${claimed.subject}"). In Authenticated Live Mode, this action sends the email via your connected Gmail account. No real email was sent in Demo Mode.`,
-      });
-    }
-
-    return {
-      success: true,
-      mode: 'demo',
-      simulated: true,
-      approval: finalized,
-      message:
-        'Demo Mode: Simulated email delivery completed. Connect your Google account for real Gmail sending.',
-    };
   }
 
   try {

@@ -1,10 +1,9 @@
 import { getEnv } from '../config/env.js';
-import { generateRandomId, signToken, verifyToken } from '../services/crypto.js';
+import { verifyToken } from '../services/crypto.js';
 import { hasRequiredGmailScopes } from '../services/gmailService.js';
 import { storage } from '../services/storageService.js';
 
 export const SESSION_COOKIE = 'nova_session';
-export const DEMO_COOKIE = 'nova_demo_id';
 export const OAUTH_TX_COOKIE = 'nova_oauth_tx';
 
 export function getCookieOptions(maxAgeMs) {
@@ -18,7 +17,7 @@ export function getCookieOptions(maxAgeMs) {
   };
 }
 
-export async function attachSession(req, res, next) {
+export async function attachSession(req, _res, next) {
   try {
     const rawSession = req.cookies?.[SESSION_COOKIE];
     if (rawSession) {
@@ -39,12 +38,15 @@ export async function attachSession(req, res, next) {
             scopeValid,
             tokenStatus,
             needsReconnect: !scopeValid || tokenStatus !== 'active',
+            aiProcessingConsent: Boolean(user.aiProcessingConsent),
             user: {
               id: user.id,
               email: user.email,
               name: user.name,
               picture: user.picture,
               oauthScope: user.oauthScope || '',
+              aiProcessingConsent: Boolean(user.aiProcessingConsent),
+              aiConsentUpdatedAt: user.aiConsentUpdatedAt || null,
               preferences: user.preferences || {
                 theme: 'system',
                 defaultTone: 'formal',
@@ -57,34 +59,40 @@ export async function attachSession(req, res, next) {
       }
     }
 
-    let demoData = null;
-    const rawDemo = req.cookies?.[DEMO_COOKIE];
-    if (rawDemo) {
-      const decoded = verifyToken(rawDemo);
-      if (decoded?.mode === 'demo' && decoded?.visitorId) {
-        demoData = decoded;
-      }
-    }
-
-    if (!demoData) {
-      const visitorId = generateRandomId(16);
-      demoData = { mode: 'demo', visitorId };
-      const signed = signToken(demoData, 60 * 60 * 24 * 30);
-      res.cookie(DEMO_COOKIE, signed, getCookieOptions(30 * 24 * 60 * 60 * 1000));
-    }
-
     req.auth = {
       authenticated: false,
-      ownerType: 'demo',
-      ownerId: `demo:${demoData.visitorId}`,
+      ownerType: 'unauthenticated',
+      ownerId: null,
       userId: null,
       scopeValid: false,
-      tokenStatus: 'demo',
+      tokenStatus: 'unauthenticated',
       needsReconnect: false,
+      aiProcessingConsent: false,
       user: null,
     };
     return next();
   } catch (err) {
     return next(err);
   }
+}
+
+export function requireAuth(req, res, next) {
+  if (!req.auth?.authenticated || !req.auth?.userId || !req.auth?.ownerId) {
+    return res.status(401).json({
+      error: 'Authentication required. Please sign in with your Google account.',
+      code: 'AUTH_REQUIRED',
+    });
+  }
+  return next();
+}
+
+export function requireAiConsent(req, res, next) {
+  if (!req.auth?.aiProcessingConsent) {
+    return res.status(403).json({
+      error:
+        'AI processing consent is required before sending mailbox content to Google Gemini. Please review and enable AI processing consent in Settings or the consent dialog.',
+      code: 'AI_CONSENT_REQUIRED',
+    });
+  }
+  return next();
 }

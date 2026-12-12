@@ -27,6 +27,13 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(prefs),
     }),
+  updateConsent: (aiProcessingConsent) =>
+    request('/api/auth/consent', {
+      method: 'PATCH',
+      body: JSON.stringify({ aiProcessingConsent }),
+    }),
+  disconnectGmail: () => request('/api/auth/disconnect', { method: 'POST' }),
+  deleteAccountData: () => request('/api/auth/account-data', { method: 'DELETE' }),
   logout: () => request('/api/auth/logout', { method: 'POST' }),
 
   listConversations: () => request('/api/conversations', { method: 'GET' }),

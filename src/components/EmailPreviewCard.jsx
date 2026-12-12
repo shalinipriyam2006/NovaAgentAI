@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { DeliveryAnimation } from './illustrations/DeliveryAnimation.jsx';
 
-function getStatusMeta(status, mode) {
+function getStatusMeta(status) {
   switch (status) {
     case 'pending':
       return {
@@ -34,7 +34,7 @@ function getStatusMeta(status, mode) {
       };
     case 'approved_sent':
       return {
-        label: mode === 'demo' ? 'Simulated Delivery (Demo)' : 'Sent via Gmail',
+        label: 'Sent via Gmail',
         classes:
           'bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-900/60',
         icon: CheckCircle2,
@@ -102,7 +102,7 @@ export function EmailPreviewCard({
   if (!preview) return null;
 
   const isPending = preview.status === 'pending';
-  const statusMeta = getStatusMeta(preview.status, preview.mode);
+  const statusMeta = getStatusMeta(preview.status);
   const StatusIcon = statusMeta.icon;
 
   const openEditor = () => {
@@ -165,17 +165,10 @@ export function EmailPreviewCard({
               Gmail Draft Saved
             </span>
           )}
-          {preview.mode === 'demo' && (
-            <span className="rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
-              Demo Mode
-            </span>
-          )}
         </div>
 
         {preview.status === 'approved_sent' ? (
-          <DeliveryAnimation
-            label={preview.mode === 'demo' ? 'Simulated Delivery (Demo)' : 'Sent via Gmail'}
-          />
+          <DeliveryAnimation label="Sent via Gmail" />
         ) : (
           <span
             className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${statusMeta.classes}`}
@@ -323,9 +316,7 @@ export function EmailPreviewCard({
       {isPending && !isEditing && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50/70 px-4 py-3 dark:border-slate-800 dark:bg-midnight/40">
           <p className="text-xs text-slate-500 dark:text-silver">
-            {preview.mode === 'demo'
-              ? 'Demo Mode simulates delivery without touching any real Gmail account.'
-              : 'Exact content above is cryptographically locked until you approve.'}
+            Exact content above is cryptographically locked until you approve.
           </p>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -382,7 +373,7 @@ export function EmailPreviewCard({
               ) : (
                 <Send className="h-3.5 w-3.5" />
               )}
-              {preview.mode === 'demo' ? 'Approve and Simulate Send' : 'Approve and Send'}
+              Approve and Send
             </button>
           </div>
         </div>

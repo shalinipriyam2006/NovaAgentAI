@@ -24,6 +24,8 @@ const userSchema = new mongoose.Schema(
       },
       language: { type: String, enum: ['en', 'ta', 'auto'], default: 'auto' },
     },
+    aiProcessingConsent: { type: Boolean, default: false },
+    aiConsentUpdatedAt: { type: Date, default: null },
     lastLoginAt: { type: Date, default: Date.now },
   },
   { timestamps: true }

@@ -1,6 +1,5 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import { getEnv } from '../config/env.js';
-import { getDemoMessage, listDemoMessages } from './demoMailService.js';
 import {
   createDraftWorkflow,
   prepareEmailProposal,
@@ -175,7 +174,7 @@ export class AgentExecutionError extends Error {
 
 export async function runNovaAgent({
   ownerId,
-  ownerType,
+  ownerType = 'live',
   userId,
   conversationId,
   historyMessages = [],
@@ -186,6 +185,9 @@ export async function runNovaAgent({
   getMessageFn = null,
 }) {
   const env = getEnv();
+  if (!userId) {
+    throw new AgentExecutionError('Google authentication is required to use the AI agent.', 401);
+  }
   if (!generateContentFn && !env.geminiApiKey) {
     throw new AgentExecutionError(
       'Gemini API key is not configured on the server. Add GEMINI_API_KEY to enable the AI agent.',
@@ -202,11 +204,7 @@ export async function runNovaAgent({
           model: env.geminiModel,
           contents,
           config: {
-            systemInstruction: `${SYSTEM_INSTRUCTION}\n\nCurrent Session Mode: ${
-              ownerType === 'live'
-                ? 'Authenticated Live Mode (Gmail read & draft enabled; sending requires explicit button approval).'
-                : 'Public Demo Mode (isolated sample inbox and simulated drafts; no real Gmail emails accessed or sent).'
-            }`,
+            systemInstruction: `${SYSTEM_INSTRUCTION}\n\nAuthenticated Gmail Session Active: You may read/search the user's authorized Gmail messages and create Gmail drafts. Sending always requires explicit human approval via the Approve and Send button.`,
             tools: [{ functionDeclarations: AGENT_TOOL_DECLARATIONS }],
             temperature: 0.4,
           },
@@ -291,13 +289,10 @@ export async function runNovaAgent({
           const limit = Math.min(Math.max(Number(args.max_results) || 10, 1), 15);
           const listRes = listMessagesFn
             ? await listMessagesFn({ query, maxResults: limit })
-            : ownerType === 'live'
-              ? await listGmailMessages({ userId, query, maxResults: limit })
-              : listDemoMessages({ query, maxResults: limit });
+            : await listGmailMessages({ userId, query, maxResults: limit });
 
           toolResult = {
             success: true,
-            mode: ownerType,
             query,
             count: listRes.messages.length,
             messages: listRes.messages.map((m) => ({
@@ -320,9 +315,7 @@ export async function runNovaAgent({
           const messageId = args.message_id;
           const msg = getMessageFn
             ? await getMessageFn({ messageId })
-            : ownerType === 'live'
-              ? await getGmailMessage({ userId, messageId })
-              : getDemoMessage(messageId);
+            : await getGmailMessage({ userId, messageId });
 
           if (!msg) {
             toolResult = { success: false, error: `Email message "${messageId}" not found.` };
@@ -334,7 +327,6 @@ export async function runNovaAgent({
           } else {
             toolResult = {
               success: true,
-              mode: ownerType,
               email: {
                 id: msg.id,
                 threadId: msg.threadId,
@@ -401,10 +393,7 @@ export async function runNovaAgent({
           toolTrace.push({
             tool: 'create_gmail_draft',
             status: 'ok',
-            summary:
-              draft.mode === 'live'
-                ? `Created Gmail draft (${draft.gmailDraftId})`
-                : 'Saved simulated draft in Demo Mode',
+            summary: `Created Gmail draft (${draft.gmailDraftId})`,
           });
         } else if (fc.name === 'request_email_approval') {
           const preview = await requestEmailApprovalWorkflow({

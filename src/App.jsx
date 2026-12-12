@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { MotionConfig } from 'framer-motion';
-import { AlertCircle, CheckCircle2, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, RefreshCw, WifiOff, X } from 'lucide-react';
 import { api } from './api/client.js';
 import { ChatWindow } from './components/ChatWindow.jsx';
 import { Composer } from './components/Composer.jsx';
-import { InfoModal } from './components/InfoModal.jsx';
+import { InstallAppModal } from './components/InstallAppModal.jsx';
+import { PrivacyModal } from './components/PrivacyModal.jsx';
 import { LandingPage } from './components/landing/LandingPage.jsx';
 import { ActivityView } from './components/workspace/ActivityView.jsx';
 import { ConversationsView } from './components/workspace/ConversationsView.jsx';
@@ -15,18 +16,18 @@ import { SettingsView } from './components/workspace/SettingsView.jsx';
 import { SmartRepliesView } from './components/workspace/SmartRepliesView.jsx';
 import { WorkspaceSidebar } from './components/workspace/WorkspaceSidebar.jsx';
 import { WorkspaceTopBar } from './components/workspace/WorkspaceTopBar.jsx';
+import { usePwaInstall } from './hooks/usePwaInstall.js';
 import { useTheme } from './hooks/useTheme.js';
 
 export default function App() {
   const { themeMode, setThemeMode } = useTheme();
-  const [view, setView] = useState(() =>
-    typeof window !== 'undefined' && window.location.pathname.startsWith('/app')
-      ? 'workspace'
-      : 'landing'
-  );
+  const pwa = usePwaInstall();
+
+  const [view, setView] = useState('landing');
   const [activeTab, setActiveTab] = useState('overview');
 
   const [auth, setAuth] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
   const [unreadCount, setUnreadCount] = useState(null);
   const [conversations, setConversations] = useState([]);
   const [activeConversationId, setActiveConversationId] = useState(null);
@@ -42,26 +43,34 @@ export default function App() {
   const [successBanner, setSuccessBanner] = useState('');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [infoOpen, setInfoOpen] = useState(false);
+  const [privacyOpen, setPrivacyOpen] = useState(false);
+  const [installOpen, setInstallOpen] = useState(false);
 
   const loadBootstrap = useCallback(async () => {
+    setAuthLoading(true);
     try {
-      const [meData, convData] = await Promise.all([
-        api.getAuthMe(),
-        api.listConversations(),
-      ]);
+      const meData = await api.getAuthMe();
       setAuth(meData);
-      setConversations(convData.conversations || []);
-      if (meData.authenticated && !meData.scopeValid) {
+
+      if (meData.authenticated) {
+        const [convData] = await Promise.all([api.listConversations()]);
+        setConversations(convData.conversations || []);
         setView('workspace');
-        setActiveTab('settings');
+        if (!meData.scopeValid) {
+          setActiveTab('settings');
+        }
+        api
+          .getEmailStats()
+          .then((s) => setUnreadCount(s?.stats?.unreadCount ?? null))
+          .catch(() => {});
+      } else {
+        setConversations([]);
+        setView('landing');
       }
-      api
-        .getEmailStats()
-        .then((s) => setUnreadCount(s?.stats?.unreadCount ?? null))
-        .catch(() => {});
     } catch (err) {
       setErrorBanner(err.message || 'Unable to reach NovaAgent backend.');
+    } finally {
+      setAuthLoading(false);
     }
   }, []);
 
@@ -71,10 +80,8 @@ export default function App() {
     const connected = params.get('connected');
     if (authError) {
       setErrorBanner(authError);
-      setView('workspace');
     } else if (connected === '1') {
-      setSuccessBanner('Google account connected. Authenticated Live Mode is active.');
-      setView('workspace');
+      setSuccessBanner('Google account connected successfully.');
       setActiveTab('overview');
     }
     if (authError || connected) {
@@ -84,8 +91,36 @@ export default function App() {
   }, [loadBootstrap]);
 
   const enterWorkspace = (targetTab = 'overview') => {
+    if (!auth?.authenticated) {
+      window.location.href = '/api/auth/google';
+      return;
+    }
     setActiveTab(targetTab);
     setView('workspace');
+  };
+
+  const handleUpdateConsent = async (consent) => {
+    try {
+      const res = await api.updateConsent(consent);
+      setAuth((prev) =>
+        prev
+          ? {
+              ...prev,
+              aiProcessingConsent: res.aiProcessingConsent,
+              user: prev.user
+                ? { ...prev.user, aiProcessingConsent: res.aiProcessingConsent }
+                : prev.user,
+            }
+          : prev
+      );
+      setSuccessBanner(
+        res.aiProcessingConsent
+          ? 'AI mailbox processing consent enabled.'
+          : 'AI mailbox processing disabled. Manual Gmail features remain active.'
+      );
+    } catch (err) {
+      setErrorBanner(err.message || 'Could not update consent.');
+    }
   };
 
   const handleSelectConversation = async (id) => {
@@ -156,6 +191,7 @@ export default function App() {
     } catch (err) {
       setMessages((prev) => prev.filter((m) => m.id !== tempId));
       if (typeof overrideText !== 'string') setChatInput(text);
+      if (err.code === 'AI_CONSENT_REQUIRED') setPrivacyOpen(true);
       setErrorBanner(err.message || 'Failed to get response from NovaAgent AI.');
     } finally {
       setIsProcessing(false);
@@ -220,10 +256,34 @@ export default function App() {
       await api.logout();
       setActiveConversationId(null);
       setMessages([]);
-      setSuccessBanner('Disconnected Google account. Switched to Public Demo Mode.');
+      setSuccessBanner('Signed out.');
       await loadBootstrap();
     } catch (err) {
-      setErrorBanner(err.message || 'Failed to disconnect Google account.');
+      setErrorBanner(err.message || 'Failed to sign out.');
+    }
+  };
+
+  const handleDisconnectGmail = async () => {
+    try {
+      await api.disconnectGmail();
+      setActiveConversationId(null);
+      setMessages([]);
+      setSuccessBanner('Gmail disconnected and OAuth tokens revoked.');
+      await loadBootstrap();
+    } catch (err) {
+      setErrorBanner(err.message || 'Failed to disconnect Gmail.');
+    }
+  };
+
+  const handleDeleteAccountData = async () => {
+    try {
+      const res = await api.deleteAccountData();
+      setActiveConversationId(null);
+      setMessages([]);
+      setSuccessBanner(res.message);
+      await loadBootstrap();
+    } catch (err) {
+      setErrorBanner(err.message || 'Failed to delete stored data.');
     }
   };
 
@@ -232,19 +292,95 @@ export default function App() {
     setActiveTab('inbox');
   };
 
+  const globalTopNotices = (
+    <>
+      {!pwa.isOnline && (
+        <div className="border-b border-amber-300 bg-amber-50 px-4 py-2 text-xs font-medium text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/60 dark:text-amber-200">
+          <div className="mx-auto flex max-w-5xl items-center gap-2">
+            <WifiOff className="h-4 w-4 shrink-0" />
+            <span>
+              You are offline. Real Gmail and Gemini AI operations require an active internet
+              connection.
+            </span>
+          </div>
+        </div>
+      )}
+
+      {pwa.hasUpdate && (
+        <div className="border-b border-brand-500/30 bg-brand-500/10 px-4 py-2 text-xs font-medium text-brand-800 dark:text-brand-200">
+          <div className="mx-auto flex max-w-5xl items-center justify-between gap-2">
+            <span>A new version of NovaAgent AI is available.</span>
+            <button
+              type="button"
+              onClick={pwa.applyUpdate}
+              className="inline-flex items-center gap-1 rounded-lg bg-brand-600 px-3 py-1 text-white hover:bg-brand-700"
+            >
+              <RefreshCw className="h-3 w-3" />
+              Update Now
+            </button>
+          </div>
+        </div>
+      )}
+
+      {(errorBanner || successBanner) && (
+        <div className="border-b border-slate-200 px-4 py-2 dark:border-slate-800">
+          <div
+            className={`mx-auto flex max-w-5xl items-center justify-between gap-3 rounded-xl px-3.5 py-2 text-xs font-medium ${
+              errorBanner
+                ? 'bg-red-50 text-red-800 dark:bg-red-950/60 dark:text-red-300'
+                : 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              {errorBanner ? (
+                <AlertCircle className="h-4 w-4 shrink-0" />
+              ) : (
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+              )}
+              <span>{errorBanner || successBanner}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setErrorBanner('');
+                setSuccessBanner('');
+              }}
+              className="rounded-md p-1 hover:bg-black/5 dark:hover:bg-white/10"
+              aria-label="Dismiss notification"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+    </>
+  );
+
+  if (authLoading && !auth) {
+    return (
+      <div className="flex h-full items-center justify-center bg-ice dark:bg-midnight">
+        <div className="h-8 w-8 animate-spin rounded-full border-2 border-brand-500 border-t-transparent" />
+      </div>
+    );
+  }
+
+  const showWorkspace = view === 'workspace' && auth?.authenticated;
+
   return (
     <MotionConfig reducedMotion="user">
-      {view === 'landing' ? (
-        <>
+      {!showWorkspace ? (
+        <div className="min-h-full bg-ice dark:bg-midnight">
+          {globalTopNotices}
           <LandingPage
             auth={auth}
+            pwa={pwa}
             themeMode={themeMode}
             onChangeThemeMode={setThemeMode}
             onEnterWorkspace={enterWorkspace}
-            onOpenSetupInfo={() => setInfoOpen(true)}
+            onOpenPrivacy={() => setPrivacyOpen(true)}
+            onOpenInstall={() => setInstallOpen(true)}
           />
-          <InfoModal isOpen={infoOpen} onClose={() => setInfoOpen(false)} auth={auth} />
-        </>
+        </div>
       ) : (
         <div className="flex h-full bg-ice text-slate-900 dark:bg-midnight dark:text-ice">
           <WorkspaceSidebar
@@ -255,8 +391,10 @@ export default function App() {
             mobileOpen={mobileMenuOpen}
             onCloseMobile={() => setMobileMenuOpen(false)}
             auth={auth}
+            pwa={pwa}
             unreadCount={unreadCount}
             onBackToLanding={() => setView('landing')}
+            onOpenInstall={() => setInstallOpen(true)}
           />
 
           <div className="flex min-w-0 flex-1 flex-col">
@@ -270,47 +408,13 @@ export default function App() {
               onChangeThemeMode={setThemeMode}
               onLogout={handleLogout}
               onSelectTab={setActiveTab}
-              onOpenInfo={() => setInfoOpen(true)}
+              onOpenPrivacy={() => setPrivacyOpen(true)}
             />
 
-            {(errorBanner || successBanner) && (
-              <div className="border-b border-slate-200 px-4 py-2 dark:border-slate-800">
-                <div
-                  className={`mx-auto flex max-w-5xl items-center justify-between gap-3 rounded-xl px-3.5 py-2 text-xs font-medium ${
-                    errorBanner
-                      ? 'bg-red-50 text-red-800 dark:bg-red-950/60 dark:text-red-300'
-                      : 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                  }`}
-                >
-                  <div className="flex items-center gap-2">
-                    {errorBanner ? (
-                      <AlertCircle className="h-4 w-4 shrink-0" />
-                    ) : (
-                      <CheckCircle2 className="h-4 w-4 shrink-0" />
-                    )}
-                    <span>{errorBanner || successBanner}</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setErrorBanner('');
-                      setSuccessBanner('');
-                    }}
-                    className="rounded-md p-1 hover:bg-black/5 dark:hover:bg-white/10"
-                    aria-label="Dismiss notification"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
-            )}
+            {globalTopNotices}
 
             {activeTab === 'overview' && (
-              <OverviewView
-                auth={auth}
-                onNavigate={setActiveTab}
-                onError={setErrorBanner}
-              />
+              <OverviewView auth={auth} onNavigate={setActiveTab} onError={setErrorBanner} />
             )}
 
             {activeTab === 'assistant' && (
@@ -324,14 +428,18 @@ export default function App() {
                   onRejectEmail={handleRejectEmail}
                   onCancelEmail={handleCancelEmail}
                   onEditEmail={handleEditEmail}
+                  onAcceptConsent={handleUpdateConsent}
+                  onOpenPrivacy={() => setPrivacyOpen(true)}
                   auth={auth}
                 />
-                <Composer
-                  value={chatInput}
-                  onChange={setChatInput}
-                  onSend={() => handleSendChat()}
-                  disabled={isProcessing}
-                />
+                {auth?.aiProcessingConsent && (
+                  <Composer
+                    value={chatInput}
+                    onChange={setChatInput}
+                    onSend={() => handleSendChat()}
+                    disabled={isProcessing}
+                  />
+                )}
               </>
             )}
 
@@ -344,6 +452,7 @@ export default function App() {
                   setReplyEmailTarget(email);
                   setActiveTab('smart-replies');
                 }}
+                onOpenPrivacy={() => setPrivacyOpen(true)}
                 onError={setErrorBanner}
               />
             )}
@@ -352,6 +461,7 @@ export default function App() {
               <SmartRepliesView
                 auth={auth}
                 preselectedEmail={replyEmailTarget}
+                onOpenPrivacy={() => setPrivacyOpen(true)}
                 onError={setErrorBanner}
                 onSuccess={setSuccessBanner}
               />
@@ -360,17 +470,14 @@ export default function App() {
             {activeTab === 'drafts' && (
               <DraftsAndComposerView
                 auth={auth}
+                onOpenPrivacy={() => setPrivacyOpen(true)}
                 onError={setErrorBanner}
                 onSuccess={setSuccessBanner}
               />
             )}
 
             {activeTab === 'activity' && (
-              <ActivityView
-                auth={auth}
-                onError={setErrorBanner}
-                onSuccess={setSuccessBanner}
-              />
+              <ActivityView auth={auth} onError={setErrorBanner} onSuccess={setSuccessBanner} />
             )}
 
             {activeTab === 'history' && (
@@ -386,18 +493,35 @@ export default function App() {
             {activeTab === 'settings' && (
               <SettingsView
                 auth={auth}
+                pwa={pwa}
                 themeMode={themeMode}
                 onChangeThemeMode={setThemeMode}
+                onUpdateConsent={handleUpdateConsent}
+                onDisconnectGmail={handleDisconnectGmail}
+                onDeleteAccountData={handleDeleteAccountData}
                 onLogout={handleLogout}
+                onOpenPrivacy={() => setPrivacyOpen(true)}
+                onOpenInstall={() => setInstallOpen(true)}
                 onSuccess={setSuccessBanner}
                 onError={setErrorBanner}
               />
             )}
           </div>
-
-          <InfoModal isOpen={infoOpen} onClose={() => setInfoOpen(false)} auth={auth} />
         </div>
       )}
+
+      <PrivacyModal
+        isOpen={privacyOpen}
+        onClose={() => setPrivacyOpen(false)}
+        auth={auth}
+        onUpdateConsent={handleUpdateConsent}
+      />
+
+      <InstallAppModal
+        isOpen={installOpen}
+        onClose={() => setInstallOpen(false)}
+        pwa={pwa}
+      />
     </MotionConfig>
   );
 }

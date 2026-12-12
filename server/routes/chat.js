@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { getEnv } from '../config/env.js';
+import { requireAiConsent, requireAuth } from '../middleware/auth.js';
 import { createRateLimiter } from '../middleware/rateLimit.js';
 import { runNovaAgent } from '../services/geminiAgent.js';
 import { storage } from '../services/storageService.js';
@@ -13,23 +13,13 @@ function deriveConversationTitle(text) {
   return cleaned.length > 52 ? `${cleaned.slice(0, 49)}...` : cleaned;
 }
 
-router.post('/', chatLimiter, async (req, res, next) => {
+router.post('/', requireAuth, requireAiConsent, chatLimiter, async (req, res, next) => {
   try {
-    const env = getEnv();
     const { message, conversationId } = req.body || {};
 
     const checked = validateChatInput(message);
     if (!checked.valid) {
       return res.status(400).json({ error: checked.error });
-    }
-
-    if (req.auth.ownerType === 'demo') {
-      const used = await storage.countDemoMessagesToday(req.auth.ownerId);
-      if (used >= env.demoDailyMessageLimit) {
-        return res.status(429).json({
-          error: `Public Demo Mode daily limit (${env.demoDailyMessageLimit} messages) reached. Connect your own Google account or try again tomorrow.`,
-        });
-      }
     }
 
     let conversation = null;
@@ -41,12 +31,11 @@ router.post('/', chatLimiter, async (req, res, next) => {
     } else {
       conversation = await storage.createConversation({
         ownerId: req.auth.ownerId,
-        ownerType: req.auth.ownerType,
+        ownerType: 'live',
         title: deriveConversationTitle(checked.text),
       });
     }
 
-    // Preserve Simple Memory context window of 10 recent messages
     const historyMessages = await storage.getRecentContextMessages(
       conversation.id,
       req.auth.ownerId,
@@ -55,7 +44,7 @@ router.post('/', chatLimiter, async (req, res, next) => {
 
     const agentResult = await runNovaAgent({
       ownerId: req.auth.ownerId,
-      ownerType: req.auth.ownerType,
+      ownerType: 'live',
       userId: req.auth.userId,
       conversationId: conversation.id,
       historyMessages,

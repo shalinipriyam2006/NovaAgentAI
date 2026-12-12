@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   Bot,
   FileEdit,
   Inbox,
@@ -15,14 +16,18 @@ import { api } from '../../api/client.js';
 export function OverviewView({ auth, onNavigate, onError }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   const loadStats = async () => {
     setLoading(true);
+    setLoadError('');
     try {
       const res = await api.getEmailStats();
       setData(res);
     } catch (err) {
-      onError(err.message || 'Could not load email overview.');
+      const msg = err.message || 'Could not load Gmail overview.';
+      setLoadError(msg);
+      onError(msg);
     } finally {
       setLoading(false);
     }
@@ -30,14 +35,13 @@ export function OverviewView({ auth, onNavigate, onError }) {
 
   useEffect(() => {
     loadStats();
-  }, [auth?.mode, auth?.authenticated]);
+  }, [auth?.user?.id]);
 
-  const isLive = auth?.mode === 'live' && auth?.authenticated;
   const stats = data?.stats || {};
 
   const cards = [
     {
-      label: isLive ? 'Inbox Messages' : 'Demo Inbox Samples',
+      label: 'Inbox Messages',
       value: loading ? '…' : stats.inboxTotal ?? '—',
       icon: Inbox,
       tab: 'inbox',
@@ -49,13 +53,13 @@ export function OverviewView({ auth, onNavigate, onError }) {
       tab: 'unread',
     },
     {
-      label: isLive ? 'Gmail Drafts' : 'Demo Drafts',
+      label: 'Gmail Drafts',
       value: loading ? '…' : stats.draftsCount ?? '—',
       icon: FileEdit,
       tab: 'drafts',
     },
     {
-      label: isLive ? 'Sent Emails' : 'Demo Sent (Simulated)',
+      label: 'Sent Emails',
       value: loading ? '…' : stats.sentTotal ?? '—',
       icon: Send,
       tab: 'sent',
@@ -71,9 +75,7 @@ export function OverviewView({ auth, onNavigate, onError }) {
               Workspace Overview
             </h2>
             <p className="mt-0.5 text-xs text-slate-600 dark:text-silver">
-              {isLive
-                ? `Live Gmail metrics for ${auth.user?.email}`
-                : 'Public Demo Mode — isolated sample metrics and simulated email actions'}
+              Connected Gmail statistics for {auth?.user?.email}
             </p>
           </div>
           <button
@@ -86,6 +88,30 @@ export function OverviewView({ auth, onNavigate, onError }) {
             Refresh
           </button>
         </div>
+
+        {loadError && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-200 bg-red-50 p-4 text-xs text-red-800 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <span>{loadError}</span>
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={loadStats}
+                className="rounded-lg bg-red-600 px-3 py-1 text-white hover:bg-red-700"
+              >
+                Retry
+              </button>
+              <a
+                href="/api/auth/google"
+                className="rounded-lg border border-red-300 px-3 py-1 hover:bg-red-100 dark:border-red-800"
+              >
+                Reconnect Google
+              </a>
+            </div>
+          </div>
+        )}
 
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {cards.map(({ label, value, icon: Icon, tab }) => (
@@ -167,7 +193,7 @@ export function OverviewView({ auth, onNavigate, onError }) {
               {(data?.recentActivity || []).length === 0 ? (
                 <div className="flex items-center gap-2 rounded-xl bg-slate-50 p-3 text-xs text-slate-500 dark:bg-midnight dark:text-silver">
                   <ShieldCheck className="h-4 w-4 text-brand-500" />
-                  <span>No email actions recorded yet in this session.</span>
+                  <span>No email actions recorded yet for this account.</span>
                 </div>
               ) : (
                 data.recentActivity.slice(0, 4).map((log) => (

@@ -3,9 +3,11 @@ import { getEnv, getPublicCapabilities } from '../config/env.js';
 import {
   getCookieOptions,
   OAUTH_TX_COOKIE,
+  requireAuth,
   SESSION_COOKIE,
 } from '../middleware/auth.js';
 import {
+  decryptSecret,
   encryptSecret,
   generatePKCE,
   generateRandomId,
@@ -23,30 +25,35 @@ import { storage } from '../services/storageService.js';
 
 const router = Router();
 
+async function revokeGoogleTokenBestEffort(user) {
+  try {
+    const encrypted = user?.encryptedRefreshToken || user?.encryptedAccessToken;
+    if (!encrypted) return;
+    const token = decryptSecret(encrypted);
+    if (!token) return;
+    await fetch('https://oauth2.googleapis.com/revoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ token }).toString(),
+      signal: AbortSignal.timeout(5000),
+    });
+  } catch {
+    // Best-effort revocation; local tokens and session are always cleared regardless.
+  }
+}
+
 router.get('/me', async (req, res) => {
   const capabilities = getPublicCapabilities();
-  const env = getEnv();
-
-  let demoMessagesUsedToday = 0;
-  if (req.auth.ownerType === 'demo') {
-    demoMessagesUsedToday = await storage.countDemoMessagesToday(req.auth.ownerId);
-  }
 
   res.json({
-    mode: req.auth.ownerType,
     authenticated: req.auth.authenticated,
     user: req.auth.user,
     scopeValid: req.auth.scopeValid,
     tokenStatus: req.auth.tokenStatus,
     needsReconnect: req.auth.needsReconnect,
+    aiProcessingConsent: req.auth.aiProcessingConsent,
     requiredScopes: REQUIRED_GMAIL_SCOPES,
-    demoUsage: {
-      usedToday: demoMessagesUsedToday,
-      dailyLimit: env.demoDailyMessageLimit,
-    },
     capabilities,
-    oauthNotice:
-      'Google OAuth apps in Testing mode allow only configured Test Users in Google Cloud Console. Public Gmail access for arbitrary users requires Google OAuth verification.',
   });
 });
 
@@ -56,7 +63,7 @@ router.get('/google', (req, res) => {
 
   if (!capabilities.googleOAuthConfigured) {
     const msg = encodeURIComponent(
-      'Google OAuth is not configured yet. Set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and GOOGLE_REDIRECT_URI in environment variables.'
+      'Google OAuth is not configured on the server. Check GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and GOOGLE_REDIRECT_URI.'
     );
     return res.redirect(`${env.appUrl}/?authError=${msg}`);
   }
@@ -78,7 +85,7 @@ router.get('/google/callback', async (req, res) => {
   if (error) {
     const friendly =
       error === 'access_denied'
-        ? 'Google sign-in was cancelled or your Google account is not yet added as a Test User in Google Cloud Console.'
+        ? 'Google sign-in was cancelled or access was denied by Google authorization.'
         : `Google OAuth error: ${String(error)}`;
     return res.redirect(`${env.appUrl}/?authError=${encodeURIComponent(friendly)}`);
   }
@@ -90,7 +97,7 @@ router.get('/google/callback', async (req, res) => {
   if (!tx || !state || tx.state !== String(state)) {
     return res.redirect(
       `${env.appUrl}/?authError=${encodeURIComponent(
-        'OAuth state verification failed or expired. Please try connecting Google again.'
+        'OAuth state verification failed or expired. Please try signing in with Google again.'
       )}`
     );
   }
@@ -133,7 +140,7 @@ router.get('/google/callback', async (req, res) => {
     if (!hasRequiredGmailScopes(grantedScope)) {
       return res.redirect(
         `${env.appUrl}/?connected=1&authError=${encodeURIComponent(
-          'Connected, but Gmail read/compose checkboxes were not both granted. Please reconnect and allow both Gmail permissions.'
+          'Connected, but both Gmail read and compose permissions were not granted. Please reconnect and approve both Gmail permissions.'
         )}`
       );
     }
@@ -149,11 +156,8 @@ router.get('/google/callback', async (req, res) => {
   }
 });
 
-router.patch('/preferences', async (req, res, next) => {
+router.patch('/preferences', requireAuth, async (req, res, next) => {
   try {
-    if (!req.auth.authenticated || !req.auth.userId) {
-      return res.json({ ok: true, mode: 'demo', preferences: req.body || {} });
-    }
     const updated = await storage.updateUserPreferences(req.auth.userId, req.body || {});
     return res.json({ ok: true, preferences: updated?.preferences || {} });
   } catch (err) {
@@ -161,9 +165,57 @@ router.patch('/preferences', async (req, res, next) => {
   }
 });
 
+router.patch('/consent', requireAuth, async (req, res, next) => {
+  try {
+    const consent = Boolean(req.body?.aiProcessingConsent);
+    const updated = await storage.updateUserAiConsent(req.auth.userId, consent);
+    return res.json({
+      ok: true,
+      aiProcessingConsent: Boolean(updated?.aiProcessingConsent),
+      aiConsentUpdatedAt: updated?.aiConsentUpdatedAt || null,
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post('/disconnect', requireAuth, async (req, res, next) => {
+  try {
+    const user = await storage.getUserById(req.auth.userId);
+    await revokeGoogleTokenBestEffort(user);
+    await storage.updateUserTokens(req.auth.userId, {
+      encryptedAccessToken: '',
+      encryptedRefreshToken: '',
+      tokenExpiry: null,
+      tokenStatus: 'revoked',
+    });
+    res.clearCookie(SESSION_COOKIE, { path: '/' });
+    return res.json({ ok: true, disconnected: true });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.delete('/account-data', requireAuth, async (req, res, next) => {
+  try {
+    const user = await storage.getUserById(req.auth.userId);
+    await revokeGoogleTokenBestEffort(user);
+    await storage.deleteAllUserData(req.auth.userId, req.auth.ownerId);
+    res.clearCookie(SESSION_COOKIE, { path: '/' });
+    return res.json({
+      ok: true,
+      deleted: true,
+      message:
+        'All stored conversations, drafts, approval records, execution logs, and encrypted OAuth tokens have been deleted.',
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
 router.post('/logout', (_req, res) => {
   res.clearCookie(SESSION_COOKIE, { path: '/' });
-  res.json({ ok: true, mode: 'demo' });
+  res.json({ ok: true });
 });
 
 export default router;

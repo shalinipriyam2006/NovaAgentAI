@@ -1,7 +1,14 @@
 import crypto from 'node:crypto';
 import dotenv from 'dotenv';
 
-dotenv.config();
+const isTestRunner =
+  process.env.NODE_ENV === 'test' ||
+  process.execArgv.includes('--test') ||
+  process.argv.some((a) => a.endsWith('.test.js'));
+
+if (!isTestRunner) {
+  dotenv.config();
+}
 
 const isProd = process.env.NODE_ENV === 'production' || process.env.VERCEL === '1';
 
@@ -18,7 +25,7 @@ if (!process.env.TOKEN_ENCRYPTION_KEY && !isProd) {
 }
 
 function normalizeModelName(raw) {
-  const value = (raw || 'gemini-2.5-flash').trim();
+  const value = (raw || 'gemini-3.5-flash-lite').trim();
   return value.startsWith('models/') ? value.slice('models/'.length) : value;
 }
 
@@ -29,7 +36,7 @@ export function getEnv() {
   return {
     isProd,
     port: Number(process.env.PORT || 3001),
-    appUrl: (process.env.APP_URL || 'http://localhost:5173').replace(/\/+$/, ''),
+    appUrl: (process.env.APP_URL || 'http://localhost:3001').replace(/\/+$/, ''),
     geminiApiKey: process.env.GEMINI_API_KEY || '',
     geminiModel: normalizeModelName(process.env.GEMINI_MODEL),
     mongodbUri: process.env.MONGODB_URI || '',
@@ -37,10 +44,9 @@ export function getEnv() {
     googleClientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
     googleRedirectUri:
       process.env.GOOGLE_REDIRECT_URI ||
-      `${(process.env.APP_URL || 'http://localhost:5173').replace(/\/+$/, '')}/api/auth/google/callback`,
+      `${(process.env.APP_URL || 'http://localhost:3001').replace(/\/+$/, '')}/api/auth/google/callback`,
     sessionSecret,
     tokenEncryptionKey,
-    demoDailyMessageLimit: Number(process.env.DEMO_DAILY_LIMIT || 25),
     approvalTtlMinutes: Number(process.env.APPROVAL_TTL_MINUTES || 30),
   };
 }

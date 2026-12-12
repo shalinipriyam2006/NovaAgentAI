@@ -1,19 +1,27 @@
 import React, { useState } from 'react';
 import {
-  AlertTriangle,
   CheckCircle2,
+  Download,
   KeyRound,
   LogOut,
   ShieldCheck,
+  Trash2,
+  Unplug,
 } from 'lucide-react';
 import { api } from '../../api/client.js';
 import { ThemeSwitcher } from '../ThemeSwitcher.jsx';
 
 export function SettingsView({
   auth,
+  pwa,
   themeMode,
   onChangeThemeMode,
+  onUpdateConsent,
+  onDisconnectGmail,
+  onDeleteAccountData,
   onLogout,
+  onOpenPrivacy,
+  onOpenInstall,
   onSuccess,
   onError,
 }) {
@@ -22,9 +30,8 @@ export function SettingsView({
   );
   const [language, setLanguage] = useState(auth?.user?.preferences?.language || 'auto');
   const [saving, setSaving] = useState(false);
-
-  const isLive = auth?.mode === 'live' && auth?.authenticated;
-  const caps = auth?.capabilities || {};
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const handleSavePrefs = async () => {
     setSaving(true);
@@ -38,6 +45,16 @@ export function SettingsView({
     }
   };
 
+  const handleDeleteAll = async () => {
+    setDeleting(true);
+    try {
+      await onDeleteAccountData();
+      setConfirmDelete(false);
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   return (
     <div className="flex-1 overflow-y-auto p-4 sm:p-6">
       <div className="mx-auto max-w-3xl space-y-6">
@@ -46,7 +63,7 @@ export function SettingsView({
             Workspace Settings
           </h2>
           <p className="text-xs text-slate-500 dark:text-silver">
-            Manage appearance, Gmail OAuth diagnostics, and AI configuration.
+            Manage appearance, AI processing consent, Gmail connection, and stored data.
           </p>
         </div>
 
@@ -120,107 +137,156 @@ export function SettingsView({
           </div>
         </div>
 
-        {/* Gmail Authentication & Diagnostics */}
+        {/* AI Processing Consent */}
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3 dark:border-slate-800 dark:bg-deepslate">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                AI Processing Consent &amp; Privacy
+              </h3>
+              <p className="mt-0.5 text-xs text-slate-500 dark:text-silver">
+                Control whether selected mailbox content may be sent to Google Gemini for summaries,
+                smart replies, and drafting.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onUpdateConsent(!auth?.aiProcessingConsent)}
+              className={`rounded-xl px-3.5 py-2 text-xs font-semibold text-white transition ${
+                auth?.aiProcessingConsent
+                  ? 'bg-emerald-600 hover:bg-emerald-700'
+                  : 'bg-brand-600 hover:bg-brand-700'
+              }`}
+            >
+              {auth?.aiProcessingConsent ? 'AI Consent: Enabled' : 'Enable AI Consent'}
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenPrivacy}
+            className="text-xs font-medium text-brand-600 hover:underline dark:text-brand-400"
+          >
+            View Privacy Policy &amp; Gmail API Limited Use Disclosure
+          </button>
+        </div>
+
+        {/* Gmail Connection */}
         <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3 dark:border-slate-800 dark:bg-deepslate">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-              Gmail Authentication Diagnostics
+              Gmail Connection
             </h3>
-            {isLive ? (
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-                <CheckCircle2 className="h-3 w-3" />
-                Connected
-              </span>
-            ) : (
-              <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
-                Demo Mode
-              </span>
-            )}
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+              <CheckCircle2 className="h-3 w-3" />
+              {auth?.user?.email}
+            </span>
           </div>
 
-          {isLive ? (
-            <div className="space-y-2 text-xs text-slate-700 dark:text-slate-300">
-              <div>
-                <strong>Account:</strong> {auth.user?.email}
-              </div>
-              <div>
-                <strong>Token Status:</strong> {auth.tokenStatus}
-              </div>
-              <div>
-                <strong>Gmail Read + Compose Scopes:</strong>{' '}
-                {auth.scopeValid ? (
-                  <span className="text-emerald-600 dark:text-emerald-400">Granted</span>
-                ) : (
-                  <span className="text-red-600 dark:text-red-400">
-                    Incomplete (Reconnect required)
-                  </span>
-                )}
-              </div>
-              <div className="flex flex-wrap gap-2 pt-2">
-                <a
-                  href="/api/auth/google"
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-brand-700"
-                >
-                  <KeyRound className="h-3.5 w-3.5" />
-                  Reconnect / Refresh Scopes
-                </a>
-                <button
-                  type="button"
-                  onClick={onLogout}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200"
-                >
-                  <LogOut className="h-3.5 w-3.5" />
-                  Disconnect
-                </button>
-              </div>
+          <div className="space-y-1.5 text-xs text-slate-700 dark:text-slate-300">
+            <div>
+              <strong>Token Status:</strong> {auth?.tokenStatus}
             </div>
-          ) : (
-            <div className="space-y-2 text-xs text-slate-600 dark:text-silver">
-              <p>{auth?.oauthNotice}</p>
-              {caps.googleOAuthConfigured ? (
-                <a
-                  href="/api/auth/google"
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-4 py-2 text-xs font-medium text-white hover:bg-brand-700"
-                >
-                  <ShieldCheck className="h-3.5 w-3.5" />
-                  Connect Google Account
-                </a>
+            <div>
+              <strong>Gmail Read + Compose Permissions:</strong>{' '}
+              {auth?.scopeValid ? (
+                <span className="text-emerald-600 dark:text-emerald-400">Granted</span>
               ) : (
-                <div className="flex items-start gap-2 rounded-xl border border-amber-300/60 bg-amber-50 p-3 text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                  <span>
-                    Set <code>GOOGLE_CLIENT_ID</code>, <code>GOOGLE_CLIENT_SECRET</code>, and{' '}
-                    <code>GOOGLE_REDIRECT_URI</code> in your environment to enable Google sign-in.
-                  </span>
-                </div>
+                <span className="text-red-600 dark:text-red-400">
+                  Incomplete (Reconnect required)
+                </span>
               )}
             </div>
-          )}
+          </div>
+
+          <div className="flex flex-wrap gap-2 pt-2">
+            <a
+              href="/api/auth/google"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-brand-700"
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+              Reconnect Google
+            </a>
+            <button
+              type="button"
+              onClick={onDisconnectGmail}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <Unplug className="h-3.5 w-3.5" />
+              Disconnect Gmail &amp; Revoke Tokens
+            </button>
+            <button
+              type="button"
+              onClick={onLogout}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              Sign Out
+            </button>
+          </div>
         </div>
 
-        {/* Environment Readiness */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-2 text-xs dark:border-slate-800 dark:bg-deepslate">
-          <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-            Environment Readiness
-          </h3>
-          <div className="grid gap-2 sm:grid-cols-2">
+        {/* Install App */}
+        {!pwa?.isInstalled && (
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 flex flex-wrap items-center justify-between gap-3 dark:border-slate-800 dark:bg-deepslate">
             <div>
-              <strong>Gemini AI:</strong>{' '}
-              {caps.geminiConfigured ? `Configured (${caps.geminiModel})` : 'Missing GEMINI_API_KEY'}
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                Install NovaAgent AI App
+              </h3>
+              <p className="mt-0.5 text-xs text-slate-500 dark:text-silver">
+                Install as a standalone app on Android, iPhone, or Desktop.
+              </p>
             </div>
-            <div>
-              <strong>MongoDB Atlas:</strong>{' '}
-              {caps.mongodbConfigured ? 'Configured' : 'Using ephemeral memory (missing MONGODB_URI)'}
-            </div>
-            <div>
-              <strong>Google OAuth:</strong>{' '}
-              {caps.googleOAuthConfigured ? 'Configured' : 'Missing OAuth env vars'}
-            </div>
-            <div>
-              <strong>OAuth Redirect URI:</strong>{' '}
-              <span className="break-words">{caps.googleRedirectUri || '—'}</span>
-            </div>
+            <button
+              type="button"
+              onClick={onOpenInstall}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-brand-500/40 bg-brand-500/10 px-4 py-2 text-xs font-semibold text-brand-600 hover:bg-brand-500/20 dark:text-brand-300"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Install App
+            </button>
           </div>
+        )}
+
+        {/* Stored Data Deletion */}
+        <div className="rounded-2xl border border-red-200 bg-red-50/60 p-5 space-y-3 dark:border-red-900/50 dark:bg-red-950/20">
+          <div className="flex items-center gap-2 text-sm font-semibold text-red-700 dark:text-red-300">
+            <ShieldCheck className="h-4 w-4" />
+            <span>Delete Stored Data</span>
+          </div>
+          <p className="text-xs text-red-700/90 dark:text-red-200/80">
+            Permanently delete all conversations, messages, draft metadata, approval records,
+            execution logs, and encrypted Google OAuth tokens stored for your account in MongoDB.
+          </p>
+
+          {confirmDelete ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={handleDeleteAll}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {deleting ? 'Deleting...' : 'Confirm Permanent Deletion'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(false)}
+                className="rounded-xl border border-slate-300 px-3 py-2 text-xs font-medium text-slate-700 dark:border-slate-700 dark:text-slate-200"
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmDelete(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-red-300 bg-white px-4 py-2 text-xs font-semibold text-red-700 hover:bg-red-100 dark:border-red-800 dark:bg-midnight dark:text-red-300"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Delete All My Stored Data
+            </button>
+          )}
         </div>
       </div>
     </div>

@@ -6,6 +6,7 @@ import {
   FilePlus2,
   Loader2,
   Send,
+  ShieldCheck,
   Sparkles,
 } from 'lucide-react';
 import { api } from '../../api/client.js';
@@ -16,6 +17,7 @@ const STYLES = ['formal', 'friendly', 'concise', 'detailed'];
 export function SmartRepliesView({
   auth,
   preselectedEmail = null,
+  onOpenPrivacy,
   onError,
   onSuccess,
 }) {
@@ -63,7 +65,7 @@ export function SmartRepliesView({
       }
     };
     loadInbox();
-  }, [auth?.mode, auth?.authenticated]);
+  }, [auth?.user?.id]);
 
   const handleSelectEmail = async (stub) => {
     setApprovalPreview(null);
@@ -87,6 +89,10 @@ export function SmartRepliesView({
 
   const handleGenerate = async () => {
     if (!selectedEmail?.id || generating) return;
+    if (!auth?.aiProcessingConsent) {
+      onOpenPrivacy();
+      return;
+    }
     setGenerating(true);
     setApprovalPreview(null);
     try {
@@ -102,6 +108,7 @@ export function SmartRepliesView({
         replyToMessageId: r.replyToMessageId || selectedEmail.id,
       });
     } catch (err) {
+      if (err.code === 'AI_CONSENT_REQUIRED') onOpenPrivacy();
       onError(err.message || 'Failed to generate smart reply.');
     } finally {
       setGenerating(false);
@@ -131,11 +138,7 @@ export function SmartRepliesView({
         saveOnly,
       });
       if (saveOnly) {
-        onSuccess(
-          res.draft?.gmailDraftId
-            ? `Saved threaded reply as Gmail draft (${res.draft.gmailDraftId}).`
-            : 'Saved simulated reply draft in Demo Mode.'
-        );
+        onSuccess(`Saved threaded reply as Gmail draft (${res.draft?.gmailDraftId}).`);
       } else {
         setApprovalPreview(res.emailPreview);
       }
@@ -149,7 +152,6 @@ export function SmartRepliesView({
   return (
     <div className="flex-1 overflow-y-auto p-4 sm:p-6">
       <div className="mx-auto grid max-w-6xl gap-6 lg:grid-cols-[320px_1fr]">
-        {/* Email Picker */}
         <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-deepslate">
           <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
             Select Email to Reply To
@@ -162,9 +164,16 @@ export function SmartRepliesView({
             {loadingList ? (
               <div className="space-y-2">
                 {[1, 2, 3].map((n) => (
-                  <div key={n} className="h-14 animate-pulse rounded-xl bg-slate-200/70 dark:bg-slate-800" />
+                  <div
+                    key={n}
+                    className="h-14 animate-pulse rounded-xl bg-slate-200/70 dark:bg-slate-800"
+                  />
                 ))}
               </div>
+            ) : recentEmails.length === 0 ? (
+              <p className="py-4 text-xs text-slate-500 dark:text-silver">
+                No inbox emails found.
+              </p>
             ) : (
               recentEmails.map((m) => (
                 <button
@@ -189,7 +198,6 @@ export function SmartRepliesView({
           </div>
         </div>
 
-        {/* Smart Reply Studio */}
         <div className="space-y-4">
           <div className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-deepslate">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -218,6 +226,22 @@ export function SmartRepliesView({
               </div>
             </div>
 
+            {!auth?.aiProcessingConsent && (
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/60 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
+                <span className="flex items-center gap-2">
+                  <ShieldCheck className="h-4 w-4 shrink-0" />
+                  AI processing consent is required before generating AI smart replies.
+                </span>
+                <button
+                  type="button"
+                  onClick={onOpenPrivacy}
+                  className="rounded-lg bg-amber-600 px-3 py-1 font-medium text-white hover:bg-amber-700"
+                >
+                  Review Consent
+                </button>
+              </div>
+            )}
+
             {selectedEmail ? (
               <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs dark:border-slate-800 dark:bg-midnight">
                 <div className="font-semibold text-slate-800 dark:text-slate-100">
@@ -241,7 +265,7 @@ export function SmartRepliesView({
                 type="text"
                 value={instructions}
                 onChange={(e) => setInstructions(e.target.value)}
-                placeholder="Optional instructions in English or Tamil (e.g., accept Dec 16 slot)..."
+                placeholder="Optional instructions in English or Tamil..."
                 className="min-w-[220px] flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 focus:border-brand-500 focus:outline-none dark:border-slate-700 dark:bg-midnight dark:text-white"
               />
               <button
@@ -293,7 +317,7 @@ export function SmartRepliesView({
                   rows={7}
                   value={message}
                   onChange={(e) => setMessage(e.target.value)}
-                  placeholder="Generated smart reply will appear here..."
+                  placeholder="Write or generate a reply..."
                   className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-900 focus:border-brand-500 focus:outline-none dark:border-slate-700 dark:bg-midnight dark:text-white"
                 />
               </div>
@@ -305,7 +329,11 @@ export function SmartRepliesView({
                   disabled={!message}
                   className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
                 >
-                  {copied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copied ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-500" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
                   {copied ? 'Copied' : 'Copy'}
                 </button>
 

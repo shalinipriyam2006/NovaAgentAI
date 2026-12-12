@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { requireAuth } from '../middleware/auth.js';
 import { createRateLimiter } from '../middleware/rateLimit.js';
 import {
   approveAndSendEmailWorkflow,
@@ -11,6 +12,8 @@ import { storage } from '../services/storageService.js';
 
 const router = Router();
 const emailLimiter = createRateLimiter({ name: 'email', maxRequests: 25, windowMs: 60 * 1000 });
+
+router.use(requireAuth);
 
 router.post('/draft', emailLimiter, async (req, res, next) => {
   try {
@@ -40,7 +43,7 @@ router.post('/draft', emailLimiter, async (req, res, next) => {
 
     const draft = await createDraftWorkflow({
       ownerId: req.auth.ownerId,
-      ownerType: req.auth.ownerType,
+      ownerType: 'live',
       userId: req.auth.userId,
       conversationId: targetConversationId,
       to,
@@ -66,7 +69,7 @@ router.post('/draft', emailLimiter, async (req, res, next) => {
 
     const emailPreview = await requestEmailApprovalWorkflow({
       ownerId: req.auth.ownerId,
-      ownerType: req.auth.ownerType,
+      ownerType: 'live',
       userId: req.auth.userId,
       conversationId: targetConversationId,
       draftId: draft.id,
@@ -98,7 +101,7 @@ router.post('/edit', emailLimiter, async (req, res, next) => {
     const { approvalId, to, cc, bcc, subject, message } = req.body || {};
     const emailPreview = await editPendingApprovalWorkflow({
       ownerId: req.auth.ownerId,
-      ownerType: req.auth.ownerType,
+      ownerType: 'live',
       userId: req.auth.userId,
       approvalId,
       to,
@@ -118,7 +121,7 @@ router.post('/approve', emailLimiter, async (req, res, next) => {
     const { approvalId } = req.body || {};
     const result = await approveAndSendEmailWorkflow({
       ownerId: req.auth.ownerId,
-      ownerType: req.auth.ownerType,
+      ownerType: 'live',
       userId: req.auth.userId,
       approvalId,
     });

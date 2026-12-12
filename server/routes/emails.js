@@ -1,18 +1,13 @@
 import { Router } from 'express';
+import { requireAiConsent, requireAuth } from '../middleware/auth.js';
 import { createRateLimiter } from '../middleware/rateLimit.js';
 import {
   assistEmailWritingWithAI,
   convertNaturalLanguageToGmailQuery,
+  deterministicNlToGmailQuery,
   generateSmartReplyWithAI,
   summarizeEmailWithAI,
 } from '../services/aiAssistantTools.js';
-import {
-  getDemoMessage,
-  getDemoStats,
-  listDemoDrafts,
-  listDemoMessages,
-  listDemoSent,
-} from '../services/demoMailService.js';
 import {
   getGmailMessage,
   getGmailStats,
@@ -24,6 +19,8 @@ import { storage } from '../services/storageService.js';
 const router = Router();
 const mailLimiter = createRateLimiter({ name: 'emails', maxRequests: 40, windowMs: 60 * 1000 });
 
+router.use(requireAuth);
+
 router.get('/', mailLimiter, async (req, res, next) => {
   try {
     const folder = String(req.query.folder || 'inbox').toLowerCase();
@@ -33,29 +30,21 @@ router.get('/', mailLimiter, async (req, res, next) => {
     const pageToken = req.query.pageToken ? String(req.query.pageToken) : null;
 
     if (folder === 'drafts') {
-      if (req.auth.ownerType === 'live') {
-        const result = await listGmailDrafts({
-          userId: req.auth.userId,
-          maxResults: limit,
-          pageToken,
-        });
-        return res.json({ ...result, folder, mode: 'live' });
-      }
-      const result = await listDemoDrafts(req.auth.ownerId);
+      const result = await listGmailDrafts({
+        userId: req.auth.userId,
+        maxResults: limit,
+        pageToken,
+      });
       return res.json({ ...result, folder });
     }
 
     if (folder === 'sent') {
-      if (req.auth.ownerType === 'live') {
-        const result = await listGmailMessages({
-          userId: req.auth.userId,
-          query: rawQuery ? `in:sent ${rawQuery}` : 'in:sent',
-          maxResults: limit,
-          pageToken,
-        });
-        return res.json({ ...result, folder, mode: 'live' });
-      }
-      const result = await listDemoSent(req.auth.ownerId);
+      const result = await listGmailMessages({
+        userId: req.auth.userId,
+        query: rawQuery ? `in:sent ${rawQuery}` : 'in:sent',
+        maxResults: limit,
+        pageToken,
+      });
       return res.json({ ...result, folder });
     }
 
@@ -63,32 +52,22 @@ router.get('/', mailLimiter, async (req, res, next) => {
     let querySource = 'direct';
 
     if (rawQuery && isNaturalLanguage) {
-      const converted = await convertNaturalLanguageToGmailQuery(rawQuery);
-      gmailQuery = converted.gmailQuery;
-      querySource = converted.source;
+      if (req.auth.aiProcessingConsent) {
+        const converted = await convertNaturalLanguageToGmailQuery(rawQuery);
+        gmailQuery = converted.gmailQuery;
+        querySource = converted.source;
+      } else {
+        gmailQuery = deterministicNlToGmailQuery(rawQuery);
+        querySource = 'deterministic';
+      }
     } else if (!gmailQuery) {
       gmailQuery = folder === 'unread' ? 'is:unread' : 'in:inbox';
     } else if (folder === 'unread' && !gmailQuery.includes('is:unread')) {
       gmailQuery = `is:unread ${gmailQuery}`;
     }
 
-    if (req.auth.ownerType === 'live') {
-      const result = await listGmailMessages({
-        userId: req.auth.userId,
-        query: gmailQuery,
-        maxResults: limit,
-        pageToken,
-      });
-      return res.json({
-        ...result,
-        folder,
-        appliedQuery: gmailQuery,
-        querySource,
-        mode: 'live',
-      });
-    }
-
-    const result = listDemoMessages({
+    const result = await listGmailMessages({
+      userId: req.auth.userId,
       query: gmailQuery,
       maxResults: limit,
       pageToken,
@@ -106,28 +85,17 @@ router.get('/', mailLimiter, async (req, res, next) => {
 
 router.get('/stats', mailLimiter, async (req, res, next) => {
   try {
-    const [pendingApprovals, recentLogs] = await Promise.all([
+    const [pendingApprovals, recentLogs, gmailStats] = await Promise.all([
       storage.listPendingApprovalsForOwner(req.auth.ownerId, 10),
       storage.listExecutionLogs(req.auth.ownerId, 10),
+      getGmailStats({ userId: req.auth.userId }),
     ]);
 
-    if (req.auth.ownerType === 'live') {
-      const gmailStats = await getGmailStats({ userId: req.auth.userId });
-      return res.json({
-        mode: 'live',
-        stats: {
-          ...gmailStats,
-          pendingApprovals: pendingApprovals.length,
-        },
-        pendingApprovals,
-        recentActivity: recentLogs,
-      });
-    }
-
-    const demoStats = await getDemoStats(req.auth.ownerId);
     return res.json({
-      mode: 'demo',
-      stats: demoStats,
+      stats: {
+        ...gmailStats,
+        pendingApprovals: pendingApprovals.length,
+      },
       pendingApprovals,
       recentActivity: recentLogs,
     });
@@ -142,13 +110,13 @@ router.get('/activity', mailLimiter, async (req, res, next) => {
       storage.listExecutionLogs(req.auth.ownerId, 50),
       storage.listPendingApprovalsForOwner(req.auth.ownerId, 20),
     ]);
-    return res.json({ mode: req.auth.ownerType, logs, pendingApprovals });
+    return res.json({ logs, pendingApprovals });
   } catch (err) {
     return next(err);
   }
 });
 
-router.post('/ai-assist', mailLimiter, async (req, res, next) => {
+router.post('/ai-assist', requireAiConsent, mailLimiter, async (req, res, next) => {
   try {
     const { action = 'draft', tone = 'formal', subject = '', text = '', prompt = '' } = req.body || {};
     const result = await assistEmailWritingWithAI({
@@ -166,56 +134,38 @@ router.post('/ai-assist', mailLimiter, async (req, res, next) => {
 
 router.get('/:id', mailLimiter, async (req, res, next) => {
   try {
-    const messageId = req.params.id;
-    if (req.auth.ownerType === 'live') {
-      const email = await getGmailMessage({ userId: req.auth.userId, messageId });
-      return res.json({ mode: 'live', email });
-    }
-    const email = getDemoMessage(messageId);
-    if (!email) {
-      return res.status(404).json({ error: 'Sample demo email not found.' });
-    }
-    return res.json({ mode: 'demo', email });
+    const email = await getGmailMessage({
+      userId: req.auth.userId,
+      messageId: req.params.id,
+    });
+    return res.json({ email });
   } catch (err) {
     return next(err);
   }
 });
 
-router.post('/:id/summarize', mailLimiter, async (req, res, next) => {
+router.post('/:id/summarize', requireAiConsent, mailLimiter, async (req, res, next) => {
   try {
-    const messageId = req.params.id;
-    const email =
-      req.auth.ownerType === 'live'
-        ? await getGmailMessage({ userId: req.auth.userId, messageId })
-        : getDemoMessage(messageId);
-
-    if (!email) {
-      return res.status(404).json({ error: 'Email not found.' });
-    }
-
+    const email = await getGmailMessage({
+      userId: req.auth.userId,
+      messageId: req.params.id,
+    });
     const summary = await summarizeEmailWithAI({ email });
-    return res.json({ mode: req.auth.ownerType, summary });
+    return res.json({ summary });
   } catch (err) {
     return next(err);
   }
 });
 
-router.post('/:id/smart-reply', mailLimiter, async (req, res, next) => {
+router.post('/:id/smart-reply', requireAiConsent, mailLimiter, async (req, res, next) => {
   try {
-    const messageId = req.params.id;
     const { style = 'formal', instructions = '' } = req.body || {};
-
-    const email =
-      req.auth.ownerType === 'live'
-        ? await getGmailMessage({ userId: req.auth.userId, messageId })
-        : getDemoMessage(messageId);
-
-    if (!email) {
-      return res.status(404).json({ error: 'Email not found.' });
-    }
-
+    const email = await getGmailMessage({
+      userId: req.auth.userId,
+      messageId: req.params.id,
+    });
     const reply = await generateSmartReplyWithAI({ email, style, instructions });
-    return res.json({ mode: req.auth.ownerType, reply });
+    return res.json({ reply });
   } catch (err) {
     return next(err);
   }

@@ -15,7 +15,7 @@ import { EmptyStateIllustration } from '../illustrations/EmptyStateIllustration.
 
 const TONES = ['formal', 'friendly', 'concise', 'detailed'];
 
-export function DraftsAndComposerView({ auth, onError, onSuccess }) {
+export function DraftsAndComposerView({ auth, onOpenPrivacy, onError, onSuccess }) {
   const [to, setTo] = useState('');
   const [cc, setCc] = useState('');
   const [bcc, setBcc] = useState('');
@@ -39,7 +39,7 @@ export function DraftsAndComposerView({ auth, onError, onSuccess }) {
       const res = await api.listEmails({ folder: 'drafts', limit: 15 });
       setDrafts(res.drafts || []);
     } catch (err) {
-      onError(err.message || 'Unable to load drafts.');
+      onError(err.message || 'Unable to load Gmail drafts.');
     } finally {
       setLoadingDrafts(false);
     }
@@ -47,10 +47,14 @@ export function DraftsAndComposerView({ auth, onError, onSuccess }) {
 
   useEffect(() => {
     loadDrafts();
-  }, [auth?.mode, auth?.authenticated]);
+  }, [auth?.user?.id]);
 
   const handleAiAssist = async (action) => {
     if (assisting) return;
+    if (!auth?.aiProcessingConsent) {
+      onOpenPrivacy();
+      return;
+    }
     setAssisting(true);
     try {
       const res = await api.aiAssistWriting({
@@ -63,6 +67,7 @@ export function DraftsAndComposerView({ auth, onError, onSuccess }) {
       if (res.subject) setSubject(res.subject);
       if (res.message) setMessage(res.message);
     } catch (err) {
+      if (err.code === 'AI_CONSENT_REQUIRED') onOpenPrivacy();
       onError(err.message || 'AI writing assist failed.');
     } finally {
       setAssisting(false);
@@ -84,16 +89,12 @@ export function DraftsAndComposerView({ auth, onError, onSuccess }) {
       });
       await loadDrafts();
       if (saveOnly) {
-        onSuccess(
-          res.draft?.gmailDraftId
-            ? `Draft saved to Gmail (${res.draft.gmailDraftId}).`
-            : 'Saved simulated draft in Demo Mode.'
-        );
+        onSuccess(`Draft saved to Gmail (${res.draft?.gmailDraftId}).`);
       } else {
         setApprovalPreview(res.emailPreview);
       }
     } catch (err) {
-      onError(err.message || 'Failed to process draft.');
+      onError(err.message || 'Failed to save draft.');
     } finally {
       setSubmitting(false);
     }
@@ -102,7 +103,6 @@ export function DraftsAndComposerView({ auth, onError, onSuccess }) {
   return (
     <div className="flex-1 overflow-y-auto p-4 sm:p-6">
       <div className="mx-auto grid max-w-6xl gap-6 lg:grid-cols-[1fr_340px]">
-        {/* Full Email Composer */}
         <div className="space-y-4">
           <div className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-deepslate">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
@@ -122,7 +122,6 @@ export function DraftsAndComposerView({ auth, onError, onSuccess }) {
               </button>
             </div>
 
-            {/* AI Assist Strip */}
             <div className="mt-4 rounded-xl border border-brand-500/20 bg-brand-500/5 p-3.5 dark:bg-brand-500/10">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-600 dark:text-brand-300">
@@ -161,7 +160,11 @@ export function DraftsAndComposerView({ auth, onError, onSuccess }) {
                   disabled={assisting || !aiPrompt.trim()}
                   className="inline-flex items-center gap-1 rounded-xl bg-brand-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-700 disabled:opacity-50"
                 >
-                  {assisting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5" />}
+                  {assisting ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Wand2 className="h-3.5 w-3.5" />
+                  )}
                   Generate
                 </button>
                 <button
@@ -186,10 +189,22 @@ export function DraftsAndComposerView({ auth, onError, onSuccess }) {
 
             {previewMode ? (
               <div className="mt-4 space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm dark:border-slate-800 dark:bg-midnight">
-                <div><strong>To:</strong> {to || '(empty)'}</div>
-                {cc && <div><strong>CC:</strong> {cc}</div>}
-                {bcc && <div><strong>BCC:</strong> {bcc}</div>}
-                <div><strong>Subject:</strong> {subject || '(empty)'}</div>
+                <div>
+                  <strong>To:</strong> {to || '(empty)'}
+                </div>
+                {cc && (
+                  <div>
+                    <strong>CC:</strong> {cc}
+                  </div>
+                )}
+                {bcc && (
+                  <div>
+                    <strong>BCC:</strong> {bcc}
+                  </div>
+                )}
+                <div>
+                  <strong>Subject:</strong> {subject || '(empty)'}
+                </div>
                 <div className="mt-2 whitespace-pre-wrap border-t border-slate-200 pt-3 dark:border-slate-800">
                   {message || '(empty message)'}
                 </div>
@@ -324,10 +339,9 @@ export function DraftsAndComposerView({ auth, onError, onSuccess }) {
           )}
         </div>
 
-        {/* Saved Drafts List */}
         <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-deepslate">
           <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-            Saved Drafts
+            Gmail Drafts
           </h3>
           <p className="mt-0.5 text-[11px] text-slate-500 dark:text-silver">
             Click a draft to load it into the composer.
@@ -337,13 +351,18 @@ export function DraftsAndComposerView({ auth, onError, onSuccess }) {
             {loadingDrafts ? (
               <div className="space-y-2">
                 {[1, 2, 3].map((n) => (
-                  <div key={n} className="h-16 animate-pulse rounded-xl bg-slate-200/70 dark:bg-slate-800" />
+                  <div
+                    key={n}
+                    className="h-16 animate-pulse rounded-xl bg-slate-200/70 dark:bg-slate-800"
+                  />
                 ))}
               </div>
             ) : drafts.length === 0 ? (
               <div className="py-6 text-center">
                 <EmptyStateIllustration variant="drafts" className="mx-auto h-24 w-32" />
-                <p className="mt-2 text-xs text-slate-500 dark:text-silver">No saved drafts yet.</p>
+                <p className="mt-2 text-xs text-slate-500 dark:text-silver">
+                  No Gmail drafts found.
+                </p>
               </div>
             ) : (
               drafts.map((d) => (

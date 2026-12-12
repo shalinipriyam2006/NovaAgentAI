@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   Calendar,
   CheckSquare,
   Clock,
@@ -26,12 +27,14 @@ export function MailboxView({
   auth,
   initialQuery = '',
   onOpenSmartReply,
+  onOpenPrivacy,
   onError,
 }) {
   const [messages, setMessages] = useState([]);
   const [nextPageToken, setNextPageToken] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [loadError, setLoadError] = useState('');
   const [queryInput, setQueryInput] = useState(initialQuery);
   const [nlMode, setNlMode] = useState(true);
   const [appliedQuery, setAppliedQuery] = useState('');
@@ -45,6 +48,7 @@ export function MailboxView({
   const loadFolder = async ({ q = queryInput, nl = nlMode, pageToken = null, append = false } = {}) => {
     if (append) setLoadingMore(true);
     else setLoading(true);
+    setLoadError('');
 
     try {
       const res = await api.listEmails({
@@ -58,7 +62,9 @@ export function MailboxView({
       setNextPageToken(res.nextPageToken || null);
       setAppliedQuery(res.appliedQuery || '');
     } catch (err) {
-      onError(err.message || 'Failed to load emails.');
+      const msg = err.message || 'Failed to load Gmail messages.';
+      setLoadError(msg);
+      onError(msg);
     } finally {
       setLoading(false);
       setLoadingMore(false);
@@ -72,15 +78,11 @@ export function MailboxView({
     const q = folder === 'inbox' ? initialQuery : '';
     setQueryInput(q);
     loadFolder({ q, nl: Boolean(q) });
-  }, [folder, initialQuery, auth?.mode, auth?.authenticated]);
+  }, [folder, initialQuery, auth?.user?.id]);
 
   const handleOpenEmail = async (msg) => {
     setSelectedId(msg.id);
     setSummary(null);
-    if (folder === 'sent' && msg.textBody) {
-      setEmailDetail(msg);
-      return;
-    }
     setDetailLoading(true);
     try {
       const res = await api.getEmailDetail(msg.id);
@@ -94,11 +96,16 @@ export function MailboxView({
 
   const handleSummarize = async () => {
     if (!emailDetail?.id || summarizing) return;
+    if (!auth?.aiProcessingConsent) {
+      onOpenPrivacy();
+      return;
+    }
     setSummarizing(true);
     try {
       const res = await api.summarizeEmail(emailDetail.id);
       setSummary(res.summary);
     } catch (err) {
+      if (err.code === 'AI_CONSENT_REQUIRED') onOpenPrivacy();
       onError(err.message || 'Failed to summarize email.');
     } finally {
       setSummarizing(false);
@@ -110,15 +117,12 @@ export function MailboxView({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* Toolbar */}
       <div className="border-b border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-deepslate/60">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-slate-900 dark:text-white">{title}</h2>
             <p className="text-[11px] text-slate-500 dark:text-silver">
-              {auth?.mode === 'live'
-                ? 'Live Gmail mailbox'
-                : 'Demo Mode — isolated sample emails'}
+              {auth?.user?.email}
               {appliedQuery ? ` · Query: ${appliedQuery}` : ''}
             </p>
           </div>
@@ -139,7 +143,7 @@ export function MailboxView({
                     value={queryInput}
                     onChange={(e) => setQueryInput(e.target.value)}
                     placeholder="e.g. Find internship emails..."
-                    className="w-52 rounded-xl border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-2.5 text-xs text-slate-900 focus:border-brand-500 focus:outline-none dark:border-slate-700 dark:bg-midnight dark:text-white sm:w-64"
+                    className="w-48 rounded-xl border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-2.5 text-xs text-slate-900 focus:border-brand-500 focus:outline-none dark:border-slate-700 dark:bg-midnight dark:text-white sm:w-64"
                   />
                 </div>
                 <button
@@ -192,7 +196,6 @@ export function MailboxView({
         )}
       </div>
 
-      {/* Split List + Detail Pane */}
       <div className="grid min-h-0 flex-1 lg:grid-cols-[360px_1fr]">
         <div className="overflow-y-auto border-b border-slate-200 dark:border-slate-800 lg:border-b-0 lg:border-r">
           {loading ? (
@@ -203,6 +206,21 @@ export function MailboxView({
                   className="h-20 animate-pulse rounded-xl bg-slate-200/70 dark:bg-slate-800/60"
                 />
               ))}
+            </div>
+          ) : loadError ? (
+            <div className="m-3 rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-800 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">
+              <div className="flex items-center gap-2 font-semibold">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                <span>Unable to load Gmail folder</span>
+              </div>
+              <p className="mt-1">{loadError}</p>
+              <button
+                type="button"
+                onClick={() => loadFolder({ q: queryInput, nl: nlMode })}
+                className="mt-3 rounded-lg bg-red-600 px-3 py-1 text-white hover:bg-red-700"
+              >
+                Retry
+              </button>
             </div>
           ) : messages.length === 0 ? (
             <div className="flex flex-col items-center justify-center p-8 text-center">
@@ -263,7 +281,12 @@ export function MailboxView({
                   <button
                     type="button"
                     onClick={() =>
-                      loadFolder({ q: queryInput, nl: nlMode, pageToken: nextPageToken, append: true })
+                      loadFolder({
+                        q: queryInput,
+                        nl: nlMode,
+                        pageToken: nextPageToken,
+                        append: true,
+                      })
                     }
                     disabled={loadingMore}
                     className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-4 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200"
@@ -277,7 +300,6 @@ export function MailboxView({
           )}
         </div>
 
-        {/* Email Reader + AI Summary */}
         <div className="overflow-y-auto bg-slate-50/50 p-4 dark:bg-midnight/60 sm:p-6">
           {detailLoading ? (
             <div className="space-y-3">
@@ -327,7 +349,7 @@ export function MailboxView({
                         ) : (
                           <Sparkles className="h-3.5 w-3.5" />
                         )}
-                        Summarize
+                        {auth?.aiProcessingConsent ? 'Summarize' : 'Enable AI to Summarize'}
                       </button>
 
                       <button

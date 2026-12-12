@@ -24,8 +24,19 @@ function newId() {
 }
 
 async function useMongo() {
+  const isTestRunner =
+    process.env.NODE_ENV === 'test' ||
+    process.execArgv.includes('--test') ||
+    process.argv.some((a) => a.endsWith('.test.js'));
+  if (isTestRunner && !process.env.REAL_MONGO_TEST) {
+    return false;
+  }
   const { mongodbUri } = getEnv();
-  if (!mongodbUri) return false;
+  if (!mongodbUri) {
+    throw new Error(
+      'MONGODB_URI is not configured. Persistent MongoDB Atlas storage is required.'
+    );
+  }
   await connectDB();
   return true;
 }
@@ -185,7 +196,57 @@ export const storage = {
     return toPlain(existing);
   },
 
-  async createConversation({ ownerId, ownerType, title }) {
+  async updateUserAiConsent(userId, consent) {
+    const now = new Date();
+    if (await useMongo()) {
+      const doc = await UserModel.findByIdAndUpdate(
+        userId,
+        {
+          $set: {
+            aiProcessingConsent: Boolean(consent),
+            aiConsentUpdatedAt: now,
+          },
+        },
+        { new: true }
+      );
+      return toPlain(doc);
+    }
+    const existing = mem.users.get(String(userId));
+    if (!existing) return null;
+    existing.aiProcessingConsent = Boolean(consent);
+    existing.aiConsentUpdatedAt = now;
+    existing.updatedAt = now;
+    return toPlain(existing);
+  },
+
+  async deleteAllUserData(userId, ownerId) {
+    if (await useMongo()) {
+      await Promise.all([
+        ConversationModel.deleteMany({ ownerId }),
+        MessageModel.deleteMany({ ownerId }),
+        EmailDraftModel.deleteMany({ ownerId }),
+        EmailApprovalModel.deleteMany({ ownerId }),
+        EmailExecutionLogModel.deleteMany({ ownerId }),
+        UserModel.deleteOne({ _id: userId }),
+      ]);
+      return true;
+    }
+    mem.users.delete(String(userId));
+    for (const [k, v] of mem.conversations.entries()) {
+      if (v.ownerId === ownerId) mem.conversations.delete(k);
+    }
+    mem.messages = mem.messages.filter((m) => m.ownerId !== ownerId);
+    for (const [k, v] of mem.drafts.entries()) {
+      if (v.ownerId === ownerId) mem.drafts.delete(k);
+    }
+    for (const [k, v] of mem.approvals.entries()) {
+      if (v.ownerId === ownerId) mem.approvals.delete(k);
+    }
+    mem.logs = mem.logs.filter((l) => l.ownerId !== ownerId);
+    return true;
+  },
+
+  async createConversation({ ownerId, ownerType = 'live', title }) {
     const cleanTitle = (title || 'New Conversation').trim().slice(0, 140);
     if (await useMongo()) {
       const doc = await ConversationModel.create({

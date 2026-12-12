@@ -4,6 +4,7 @@ import {
   Bot,
   ChevronLeft,
   ChevronRight,
+  Download,
   FileEdit,
   History,
   Home,
@@ -38,11 +39,11 @@ export function WorkspaceSidebar({
   mobileOpen,
   onCloseMobile,
   auth,
+  pwa,
   unreadCount,
   onBackToLanding,
+  onOpenInstall,
 }) {
-  const isLive = auth?.mode === 'live' && auth?.authenticated;
-
   return (
     <>
       {mobileOpen && (
@@ -71,7 +72,7 @@ export function WorkspaceSidebar({
                   NovaAgent AI
                 </div>
                 <div className="truncate text-[11px] text-slate-500 dark:text-silver">
-                  {isLive ? 'Live Workspace' : 'Demo Workspace'}
+                  {auth?.user?.email || 'Authenticated Workspace'}
                 </div>
               </div>
             )}
@@ -101,10 +102,14 @@ export function WorkspaceSidebar({
           </button>
         </div>
 
-        <nav className="flex-1 space-y-1 overflow-y-auto px-2.5 py-3" aria-label="Workspace navigation">
+        <nav
+          className="flex-1 space-y-1 overflow-y-auto px-2.5 py-3"
+          aria-label="Workspace navigation"
+        >
           {WORKSPACE_NAV_ITEMS.map(({ id, label, icon: Icon }) => {
             const active = activeTab === id;
-            const showUnread = id === 'unread' && typeof unreadCount === 'number' && unreadCount > 0;
+            const showUnread =
+              id === 'unread' && typeof unreadCount === 'number' && unreadCount > 0;
             return (
               <button
                 key={id}
@@ -140,15 +145,26 @@ export function WorkspaceSidebar({
           })}
         </nav>
 
-        <div className="border-t border-slate-200 p-2.5 dark:border-slate-800">
+        <div className="space-y-1 border-t border-slate-200 p-2.5 dark:border-slate-800">
+          {!pwa?.isInstalled && (
+            <button
+              type="button"
+              onClick={onOpenInstall}
+              title="Install NovaAgent App"
+              className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-brand-600 transition hover:bg-brand-50 dark:text-brand-400 dark:hover:bg-midnight/60"
+            >
+              <Download className="h-4 w-4 shrink-0" />
+              {!collapsed && <span>Install App</span>}
+            </button>
+          )}
           <button
             type="button"
             onClick={onBackToLanding}
-            title="Back to Landing Page"
+            title="Home"
             className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-slate-600 transition hover:bg-slate-100 dark:text-silver dark:hover:bg-midnight/60"
           >
             <Home className="h-4 w-4 shrink-0" />
-            {!collapsed && <span>Landing Page</span>}
+            {!collapsed && <span>Overview Home</span>}
           </button>
         </div>
       </aside>
